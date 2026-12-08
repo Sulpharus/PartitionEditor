@@ -1,0 +1,9 @@
+bin/
+obj/
+dist/
+*.user
+.vs/
+PartitionEditor-Backups/
+selftest.log
+.claude/
+PartitionEditor.theme

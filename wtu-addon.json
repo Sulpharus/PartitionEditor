@@ -1,0 +1,13 @@
+{
+  "id": "partitioneditor",
+  "name": "Partition Editor",
+  "publisher": "Sulpharus",
+  "description": "Safe disk partitioning: create, resize, move, format and delete partitions with a preview of every change before it is applied, partition-table backups, guided repairs and virtual disks.",
+  "category": "Disk & Storage",
+  "subcategory": "Partitions",
+  "tags": ["partition manager", "disk", "resize partition", "admin"],
+  "keywords": ["resize partition", "extend c drive", "format drive", "repair partition table", "move partition"],
+  "homepage": "https://github.com/Sulpharus/PartitionEditor",
+  "source": { "type": "github", "repo": "Sulpharus/PartitionEditor", "assetPattern": "^PartitionEditor\\.exe$" },
+  "install": { "kind": "addon", "launch": "PartitionEditor.exe", "runAsAdmin": true }
+}

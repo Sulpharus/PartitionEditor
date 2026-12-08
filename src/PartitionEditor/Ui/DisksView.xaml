@@ -1,0 +1,350 @@
+<UserControl x:Class="PartitionEditor.Ui.DisksView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:PartitionEditor.Ui">
+    <UserControl.Resources>
+        <ui:ColorKeyToBrush x:Key="KeyBrush"/>
+        <ui:BoolToVisibility x:Key="BoolVis"/>
+        <ui:BoolToVisibility x:Key="BoolVisInv" Invert="True"/>
+        <ui:NullToVisibility x:Key="NullVis"/>
+        <ui:HealthToBrush x:Key="HealthBrush"/>
+        <FontFamily x:Key="Icons">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+        <DrawingBrush x:Key="PendingStripes" TileMode="Tile" Viewport="0,0,10,10" ViewportUnits="Absolute" Opacity="0.35">
+            <DrawingBrush.Drawing>
+                <GeometryDrawing Brush="White">
+                    <GeometryDrawing.Geometry>
+                        <PathGeometry Figures="M0,10 L10,0 L10,4 L4,10 Z M0,0 L0,4 L4,0 Z"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+            </DrawingBrush.Drawing>
+        </DrawingBrush>
+
+        <Style x:Key="Chip" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource B.SurfaceAlt}"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="9,2"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+        </Style>
+
+        <ContextMenu x:Key="PartMenu" x:Shared="False">
+            <MenuItem Header="New partition…" Command="{Binding NewPartitionCommand}"/>
+            <MenuItem Header="Resize…" Command="{Binding ResizePartitionCommand}"/>
+            <MenuItem Header="Format…" Command="{Binding FormatPartitionCommand}"/>
+            <MenuItem Header="Delete" Command="{Binding DeletePartitionCommand}"/>
+            <Separator/>
+            <MenuItem Header="Drive letter / mount point…" Command="{Binding ChangeLetterCommand}"/>
+            <MenuItem Header="Rename (label)…" Command="{Binding RenameCommand}"/>
+            <MenuItem Header="Type and attributes…" Command="{Binding PropertiesCommand}"/>
+            <Separator/>
+            <MenuItem Header="Check filesystem…" Command="{Binding CheckFilesystemCommand}"/>
+            <MenuItem Header="Optimize / TRIM…" Command="{Binding OptimizeCommand}"/>
+            <MenuItem Header="Open in Explorer" Command="{Binding OpenInExplorerCommand}"/>
+            <Separator/>
+            <MenuItem Header="Extend past the recovery partition…" Command="{Binding ExtendPastRecoveryCommand}"
+                      ToolTip="The fix for a greyed-out Extend: moves the Windows recovery partition out of the way, then extends."/>
+            <MenuItem Header="Merge with the next partition…" Command="{Binding MergeNextCommand}"
+                      ToolTip="Copies the next partition's files into a folder here, deletes it, and grows this partition over its space."/>
+            <MenuItem Header="Convert to NTFS (keeps files)…" Command="{Binding ConvertToNtfsCommand}"
+                      ToolTip="FAT32 → NTFS in place with Windows' convert.exe — removes the 4 GiB file-size limit without formatting."/>
+            <MenuItem Header="Repair boot files…" Command="{Binding RepairBootCommand}"
+                      ToolTip="Writes fresh Windows boot files and boot menu (bcdboot) to an EFI or active partition."/>
+        </ContextMenu>
+    </UserControl.Resources>
+
+    <Grid>
+        <DockPanel>
+            <!-- ===== Header + queue toolbar ===== -->
+            <Grid DockPanel.Dock="Top" Margin="24,18,24,10">
+                <StackPanel>
+                    <TextBlock Text="Disks &amp; Partitions" Style="{StaticResource T.H1}"/>
+                    <TextBlock Text="{Binding StatusText}" Style="{StaticResource T.Muted}" Margin="0,3,0,0"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button Command="{Binding RefreshCommand}" Margin="0,0,8,0"
+                            ToolTip="Re-read all disks from Windows. Pending changes are kept and re-checked against the fresh data.">
+                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE72C;" Margin="0,2,6,0"/><TextBlock Text="Refresh"/></StackPanel>
+                    </Button>
+                    <Button Command="{Binding UndoCommand}" Margin="0,0,8,0" ToolTip="Remove the most recently queued change. Nothing has been written yet.">
+                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE7A7;" Margin="0,2,6,0"/><TextBlock Text="Undo"/></StackPanel>
+                    </Button>
+                    <Button Command="{Binding SavePlanCommand}" Margin="0,0,8,0" ToolTip="Save the pending changes as a .json plan. Run it later or on another PC with  PartitionEditor.exe --apply plan.json --yes  (disk numbers must match).">
+                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE74E;" Margin="0,2,6,0"/><TextBlock Text="Save plan"/></StackPanel>
+                    </Button>
+                    <Button Command="{Binding ClearQueueCommand}" Margin="0,0,8,0" ToolTip="Discard every pending change.">
+                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE894;" Margin="0,2,6,0"/><TextBlock Text="Discard all"/></StackPanel>
+                    </Button>
+                    <Button Command="{Binding ApplyCommand}" Style="{StaticResource Btn.Primary}"
+                            ToolTip="Write all pending changes to disk, in order. You will see the full list and confirm first.">
+                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE73E;" Margin="0,2,6,0"/><TextBlock Text="{Binding ApplyText}"/></StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- ===== Pending operations ===== -->
+            <Border DockPanel.Dock="Bottom" Margin="24,0,24,16" Style="{StaticResource Card}" Padding="14,10"
+                    Visibility="{Binding HasPending, Converter={StaticResource BoolVis}}">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="Pending changes — nothing is written until you click Apply" Style="{StaticResource T.H2}" FontSize="13" Margin="0,0,0,6"/>
+                    <ItemsControl ItemsSource="{Binding Pending}" MaxHeight="130">
+                        <ItemsControl.Template>
+                            <ControlTemplate><ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer></ControlTemplate>
+                        </ItemsControl.Template>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="0,2">
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource Btn.Tool}" Padding="6,2" Content="Remove"
+                                            Command="{Binding DataContext.RemovePendingCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"
+                                            ToolTip="Remove just this change (refused if later changes depend on it)."/>
+                                    <TextBlock VerticalAlignment="Center" FontSize="12.5">
+                                        <Run Text="•"/> <Run Text="{Binding Display, Mode=OneWay}"/> <Run Text="{Binding Detail, Mode=OneWay}" Foreground="{StaticResource B.TextMuted}"/>
+                                    </TextBlock>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </DockPanel>
+            </Border>
+
+            <Grid Margin="24,0,24,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="260"/>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition/>
+                </Grid.ColumnDefinitions>
+
+                <!-- ===== Disk list ===== -->
+                <ListBox ItemsSource="{Binding Disks}" SelectedItem="{Binding SelectedDisk}" Style="{StaticResource List.Plain}"
+                         ItemContainerStyle="{StaticResource List.CardItem}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding HealthStatus}" FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{Binding HealthStatus, Converter={StaticResource HealthBrush}}"
+                                               ToolTip="Health reported by the drive (SMART / NVMe health log) through Windows."/>
+                                    <TextBlock FontFamily="{StaticResource Icons}" Text="&#xEDA2;" Margin="0,2,8,0" Foreground="{StaticResource B.TextMuted}"/>
+                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13.5"/>
+                                </DockPanel>
+                                <TextBlock Text="{Binding Subtitle}" FontSize="12.5" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding Summary}" Style="{StaticResource T.Muted}" Margin="0,2,0,0"/>
+                                <WrapPanel Margin="0,4,0,0">
+                                    <TextBlock Text="SYSTEM DISK · protected  " FontSize="10.5" FontWeight="Bold" Foreground="{StaticResource B.Warning}"
+                                               Visibility="{Binding IsProtected, Converter={StaticResource BoolVis}}"
+                                               ToolTip="This disk runs the current Windows. Partition Editor refuses to delete, format, move or wipe the partitions Windows needs."/>
+                                    <TextBlock Text="OFFLINE  " FontSize="10.5" FontWeight="Bold" Foreground="{StaticResource B.Danger}" Visibility="{Binding IsOffline, Converter={StaticResource BoolVis}}"/>
+                                    <TextBlock Text="READ-ONLY  " FontSize="10.5" FontWeight="Bold" Foreground="{StaticResource B.Danger}" Visibility="{Binding IsReadOnly, Converter={StaticResource BoolVis}}"/>
+                                    <TextBlock Text="REMOVABLE" FontSize="10.5" FontWeight="Bold" Foreground="{StaticResource B.Accent}" Visibility="{Binding IsRemovable, Converter={StaticResource BoolVis}}"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <!-- ===== Selected disk ===== -->
+                <DockPanel Grid.Column="2" DataContext="{Binding}">
+                    <Border DockPanel.Dock="Top" Style="{StaticResource Card}">
+                        <StackPanel>
+                            <StackPanel>
+                                <WrapPanel x:Name="DiskActions" Margin="-10,0,0,6">
+                                    <Button Style="{StaticResource Btn.Tool}" Command="{Binding InitializeDiskCommand}"
+                                            ToolTip="Write a partition table (GPT or MBR) to a new, empty disk so it can hold partitions.">Initialize…</Button>
+                                    <Button Style="{StaticResource Btn.Tool}" Command="{Binding ConvertEmptyCommand}"
+                                            ToolTip="Switch an EMPTY disk between GPT and MBR. To convert without deleting partitions, use Dangerous Tools.">Convert style…</Button>
+                                    <Button Style="{StaticResource Btn.Tool}" Command="{Binding WipeTableCommand}"
+                                            ToolTip="Remove every partition from this disk (optionally zero all data). Blocked on the system disk.">Wipe disk…</Button>
+                                    <Button Style="{StaticResource Btn.Tool}" Command="{Binding ToggleOnlineCommand}"
+                                            ToolTip="Offline disks are invisible to Windows (no drive letters). Windows takes disks offline after a signature collision or SAN policy.">Online / offline</Button>
+                                    <Button Style="{StaticResource Btn.Tool}" Command="{Binding ToggleReadOnlyCommand}"
+                                            ToolTip="Toggle the disk's read-only flag. A read-only disk cannot be partitioned. (A physical write-protect switch cannot be overridden.)">Read-only</Button>
+                                    <Button Style="{StaticResource Btn.Tool}" Command="{Binding DiskDetailsCommand}"
+                                            ToolTip="Model, serial, sector sizes, identifiers and health counters (temperature, wear, errors).">
+                                        <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE9D9;" Margin="0,2,6,0"/><TextBlock Text="Details &amp; health"/></StackPanel>
+                                    </Button>
+                                </WrapPanel>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource T.H2}">
+                                        <Run Text="{Binding PreviewDisk.Title, Mode=OneWay}"/> <Run Text="—"/> <Run Text="{Binding PreviewDisk.FriendlyName, Mode=OneWay}"/>
+                                    </TextBlock>
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <Border Style="{StaticResource Chip}" ToolTip="Partition table type. GPT is modern (128 partitions, >2 TiB). MBR is legacy (4 primary partitions, 2 TiB max).">
+                                            <TextBlock Text="{Binding PreviewDisk.StyleDisplay}" FontSize="12"/>
+                                        </Border>
+                                        <Border Style="{StaticResource Chip}" ToolTip="Total capacity in binary units (GiB) and decimal units as printed on the box (GB).">
+                                            <TextBlock Text="{Binding PreviewDisk.Size, Converter={x:Static ui:SizeBoth.Instance}}" FontSize="12"/>
+                                        </Border>
+                                        <Border Style="{StaticResource Chip}" ToolTip="How the disk is connected.">
+                                            <TextBlock Text="{Binding PreviewDisk.BusType}" FontSize="12"/>
+                                        </Border>
+                                        <Border Style="{StaticResource Chip}" ToolTip="Solid-state or spinning. Affects whether TRIM or defragmentation is used.">
+                                            <TextBlock Text="{Binding PreviewDisk.MediaType}" FontSize="12"/>
+                                        </Border>
+                                        <Border Style="{StaticResource Chip}" ToolTip="Logical sector size (what the OS addresses) / physical sector size (what the drive writes internally).">
+                                            <TextBlock FontSize="12"><Run Text="{Binding PreviewDisk.LogicalSectorSize, Mode=OneWay}"/>/<Run Text="{Binding PreviewDisk.PhysicalSectorSize, Mode=OneWay}"/> B sectors</TextBlock>
+                                        </Border>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <!-- Disk map -->
+                            <Grid Margin="0,14,0,0">
+                                <ListBox ItemsSource="{Binding Segments}" SelectedItem="{Binding SelectedSegment}" Height="86" BorderThickness="0" Background="Transparent"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ContextMenu="{StaticResource PartMenu}">
+                                    <ListBox.ItemsPanel>
+                                        <ItemsPanelTemplate><ui:MapPanel MinItemWidth="70"/></ItemsPanelTemplate>
+                                    </ListBox.ItemsPanel>
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem">
+                                            <Setter Property="ToolTip" Value="{Binding Tooltip}"/>
+                                            <Setter Property="ToolTipService.InitialShowDelay" Value="250"/>
+                                            <Setter Property="Cursor" Value="Hand"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="ListBoxItem">
+                                                        <Border x:Name="Ring" Padding="2" Margin="1,0" CornerRadius="7" BorderThickness="2" BorderBrush="Transparent">
+                                                            <Grid>
+                                                                <Border x:Name="Body" CornerRadius="5" Background="{Binding ColorKey, Converter={StaticResource KeyBrush}}">
+                                                                    <Grid>
+                                                                        <Border CornerRadius="5" Background="{StaticResource PendingStripes}"
+                                                                                Visibility="{Binding IsPending, Converter={StaticResource BoolVis}}"/>
+                                                                        <!-- usage strip -->
+                                                                        <Border VerticalAlignment="Bottom" Height="5" Margin="6,0,6,6" CornerRadius="2" Background="#40FFFFFF"
+                                                                                Visibility="{Binding IsFree, Converter={StaticResource BoolVisInv}}">
+                                                                            <Border HorizontalAlignment="Left" CornerRadius="2" Background="#CCFFFFFF">
+                                                                                <Border.Width>
+                                                                                    <MultiBinding Converter="{x:Static ui:FractionWidth.Instance}">
+                                                                                        <Binding Path="UsedFraction"/>
+                                                                                        <Binding Path="ActualWidth" RelativeSource="{RelativeSource AncestorType=Border}"/>
+                                                                                    </MultiBinding>
+                                                                                </Border.Width>
+                                                                            </Border>
+                                                                        </Border>
+                                                                        <StackPanel Margin="8,6" VerticalAlignment="Top">
+                                                                            <TextBlock x:Name="T1" Text="{Binding Title}" FontWeight="SemiBold" FontSize="12.5" Foreground="White" TextTrimming="CharacterEllipsis"/>
+                                                                            <TextBlock x:Name="T2" Text="{Binding Line2}" FontSize="11.5" Foreground="#E8FFFFFF" TextTrimming="CharacterEllipsis"/>
+                                                                            <TextBlock x:Name="T3" Text="pending" FontSize="10.5" FontStyle="Italic" Foreground="White"
+                                                                                       Visibility="{Binding IsPending, Converter={StaticResource BoolVis}}"/>
+                                                                            <TextBlock Text="changed" FontSize="10.5" FontStyle="Italic" Foreground="White"
+                                                                                       Visibility="{Binding IsModified, Converter={StaticResource BoolVis}}"/>
+                                                                        </StackPanel>
+                                                                    </Grid>
+                                                                </Border>
+                                                            </Grid>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <DataTrigger Binding="{Binding IsFree}" Value="True">
+                                                                <Setter TargetName="T1" Property="Foreground" Value="{StaticResource B.TextMuted}"/>
+                                                                <Setter TargetName="T2" Property="Foreground" Value="{StaticResource B.TextMuted}"/>
+                                                            </DataTrigger>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="Ring" Property="BorderBrush" Value="{StaticResource B.BorderStrong}"/>
+                                                            </Trigger>
+                                                            <Trigger Property="IsSelected" Value="True">
+                                                                <Setter TargetName="Ring" Property="BorderBrush" Value="{StaticResource B.Accent}"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                </ListBox>
+                                <TextBlock Text="This disk is not initialized. Click 'Initialize…' to give it a partition table."
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource T.Muted}" FontSize="13"
+                                           Visibility="{Binding IsUninitialized, Converter={StaticResource BoolVis}}"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Partition actions -->
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,12,0,8">
+                        <Button Style="{StaticResource Btn.Tool}" Command="{Binding NewPartitionCommand}"
+                                ToolTip="Create a partition in the selected unallocated space. Presets for common uses are included.">
+                            <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE710;" Margin="0,2,6,0"/><TextBlock Text="New"/></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource Btn.Tool}" Command="{Binding ResizePartitionCommand}"
+                                ToolTip="Shrink or extend the selected NTFS/ReFS partition. Extending needs unallocated space directly after it. FAT32/exFAT cannot be resized by Windows.">
+                            <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE740;" Margin="0,2,6,0"/><TextBlock Text="Resize"/></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource Btn.Tool}" Command="{Binding FormatPartitionCommand}"
+                                ToolTip="Erase the partition and create a new, empty filesystem (NTFS, exFAT, FAT32, ReFS).">
+                            <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE8B7;" Margin="0,2,6,0"/><TextBlock Text="Format"/></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource Btn.Tool}" Command="{Binding DeletePartitionCommand}"
+                                ToolTip="Remove the partition. Its space becomes unallocated. The partitions Windows runs from cannot be deleted.">
+                            <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE74D;" Margin="0,2,6,0" Foreground="{StaticResource B.Danger}"/><TextBlock Text="Delete"/></StackPanel>
+                        </Button>
+                        <Rectangle Width="1" Height="20" Fill="{StaticResource B.Border}" Margin="6,0"/>
+                        <Button Style="{StaticResource Btn.Tool}" Command="{Binding ChangeLetterCommand}"
+                                ToolTip="Assign, change or remove the drive letter, or mount the partition into an empty NTFS folder.">
+                            <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE8EC;" Margin="0,2,6,0"/><TextBlock Text="Letter"/></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource Btn.Tool}" Command="{Binding RenameCommand}" ToolTip="Change the volume label (the name shown in Explorer).">
+                            <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE8AC;" Margin="0,2,6,0"/><TextBlock Text="Label"/></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource Btn.Tool}" Command="{Binding PropertiesCommand}"
+                                ToolTip="Change the partition type (GUID / ID byte) and flags: hidden, read-only, active, no automatic letter.">
+                            <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE713;" Margin="0,2,6,0"/><TextBlock Text="Type &amp; flags"/></StackPanel>
+                        </Button>
+                        <Rectangle Width="1" Height="20" Fill="{StaticResource B.Border}" Margin="6,0"/>
+                        <Button Style="{StaticResource Btn.Tool}" Command="{Binding CheckFilesystemCommand}"
+                                ToolTip="Run chkdsk: scan for and optionally repair filesystem errors. Runs immediately (only when no changes are pending).">
+                            <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE9D9;" Margin="0,2,6,0"/><TextBlock Text="Check"/></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource Btn.Tool}" Command="{Binding OptimizeCommand}"
+                                ToolTip="TRIM an SSD or defragment a hard drive. Runs immediately (only when no changes are pending).">
+                            <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xEC4A;" Margin="0,2,6,0"/><TextBlock Text="Optimize"/></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource Btn.Tool}" Command="{Binding OpenInExplorerCommand}" ToolTip="Open the volume in File Explorer.">
+                            <StackPanel Orientation="Horizontal"><TextBlock FontFamily="{StaticResource Icons}" Text="&#xE838;" Margin="0,2,6,0"/><TextBlock Text="Open"/></StackPanel>
+                        </Button>
+                    </WrapPanel>
+
+                    <!-- Partition table -->
+                    <DataGrid ItemsSource="{Binding Segments}" SelectedItem="{Binding SelectedSegment}" ContextMenu="{StaticResource PartMenu}">
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                                <Setter Property="ToolTip" Value="{Binding Tooltip}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsFree}" Value="True">
+                                        <Setter Property="Foreground" Value="{StaticResource B.TextMuted}"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsPending}" Value="True">
+                                        <Setter Property="FontStyle" Value="Italic"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGrid.RowStyle>
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Width="22">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border Width="12" Height="12" CornerRadius="3" Background="{Binding ColorKey, Converter={StaticResource KeyBrush}}"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Partition" Binding="{Binding Title}" Width="2*" MinWidth="120"/>
+                            <DataGridTextColumn Header="Letter" Binding="{Binding LetterText}" Width="50"/>
+                            <DataGridTextColumn Header="Type" Binding="{Binding TypeText}" Width="1.5*" MinWidth="90"/>
+                            <DataGridTextColumn Header="Filesystem" Binding="{Binding FsText}" Width="80"/>
+                            <DataGridTextColumn Header="Size" Binding="{Binding SizeText}" Width="80"/>
+                            <DataGridTextColumn Header="Used / free" Binding="{Binding UsedText}" Width="2*" MinWidth="150"/>
+                            <DataGridTextColumn Header="Starts at" Binding="{Binding OffsetText}" Width="80"/>
+                            <DataGridTextColumn Header="Flags" Binding="{Binding FlagsText}" Width="1.2*" MinWidth="40"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </Grid>
+        </DockPanel>
+
+        <!-- Busy overlay -->
+        <Border Background="{StaticResource B.Overlay}" Visibility="{Binding IsBusy, Converter={StaticResource BoolVis}}">
+            <Border Style="{StaticResource Card}" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24,16">
+                <StackPanel>
+                    <ProgressBar IsIndeterminate="True" Width="220" Height="6"/>
+                    <TextBlock Text="{Binding BusyText}" Margin="0,10,0,0" HorizontalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+        </Border>
+    </Grid>
+</UserControl>

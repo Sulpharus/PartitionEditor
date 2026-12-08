@@ -34,3 +34,7 @@ isn't writable, `%LOCALAPPDATA%\PartitionEditor\Backups` is used instead.
 ```
 
 See [ROADMAP.md](ROADMAP.md) for what's planned.
+
+## Licence
+
+[PolyForm Noncommercial 1.0.0](LICENSE): free to use, share and modify for personal, educational and other noncommercial purposes. Commercial use is not covered; ask for permission first.

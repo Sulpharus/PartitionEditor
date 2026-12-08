@@ -8,6 +8,7 @@
   "tags": ["partition manager", "disk", "resize partition", "admin"],
   "keywords": ["resize partition", "extend c drive", "format drive", "repair partition table", "move partition"],
   "homepage": "https://github.com/Sulpharus/PartitionEditor",
+  "iconUrl": "https://raw.githubusercontent.com/Sulpharus/PartitionEditor/main/icon.png",
   "source": { "type": "github", "repo": "Sulpharus/PartitionEditor", "assetPattern": "^PartitionEditor\\.exe$" },
   "install": { "kind": "addon", "launch": "PartitionEditor.exe", "runAsAdmin": true }
 }
